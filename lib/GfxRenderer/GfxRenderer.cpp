@@ -21,6 +21,28 @@ const char* resolveVisualText(const char* text, std::string& visualBuffer, int p
 uint8_t resolveSdCardStyle(const SdCardFont& font, const EpdFontFamily::Style style) {
   return font.resolveStyle(static_cast<uint8_t>(style));
 }
+
+// --- Thai tone-mark stacking ------------------------------------------------
+// There is no on-device GPOS shaper, so Thai tone marks (วรรณยุกต์) draw at
+// their default height and collide with a preceding upper vowel (สระบน), e.g.
+// กี่ / ตึ๊ / ขึ้น.  When a tone mark immediately follows an upper vowel we
+// raise it proportionally to the font ascender so it floats above the vowel.
+constexpr int THAI_TONE_RAISE_PCT = 25;  // % of ascender — tune to taste
+
+inline bool isThaiUpperVowel(uint32_t c) {
+  // อั  อิ อี อึ อื  + ไม้ไต่คู้ (0E47) + นิคหิต (0E4D)
+  return c == 0x0E31 || (c >= 0x0E34 && c <= 0x0E37) || c == 0x0E47 || c == 0x0E4D;
+}
+inline bool isThaiToneMark(uint32_t c) {
+  return c >= 0x0E48 && c <= 0x0E4C;  // ่ ้ ๊ ๋ + ทัณฑฆาต (0E4C)
+}
+// Extra pixels to raise a tone mark that follows an upper vowel (0 otherwise).
+inline int thaiToneRaisePx(const EpdFontFamily& font, EpdFontFamily::Style style, uint32_t cp, uint32_t prevCp) {
+  if (!(isThaiToneMark(cp) && isThaiUpperVowel(prevCp))) return 0;
+  const EpdFontData* d = font.getData(style);
+  const int ascender = d ? d->ascender : 0;
+  return (ascender * THAI_TONE_RAISE_PCT) / 100;
+}
 }  // namespace
 
 const uint8_t* GfxRenderer::getGlyphBitmap(const EpdFontData* fontData, const EpdGlyph* glyph) const {
@@ -327,7 +349,8 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const cha
     lastBaseTop = glyph ? glyph->top : 0;
     prevAdvanceFP = glyph ? glyph->advanceX : 0;  // 12.4 fixed-point
 
-    renderCharImpl<TextRotation::None>(*this, renderMode, font, cp, lastBaseX, yPos, black, style);
+    const int toneRaise = thaiToneRaisePx(font, style, cp, prevCp);
+    renderCharImpl<TextRotation::None>(*this, renderMode, font, cp, lastBaseX, yPos - toneRaise, black, style);
     prevCp = cp;
   }
 }
@@ -1280,7 +1303,8 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
     lastBaseTop = glyph ? glyph->top : 0;
     prevAdvanceFP = glyph ? glyph->advanceX : 0;  // 12.4 fixed-point
 
-    renderCharImpl<TextRotation::Rotated90CW>(*this, renderMode, font, cp, x, lastBaseY, black, style);
+    const int toneRaise = thaiToneRaisePx(font, style, cp, prevCp);
+    renderCharImpl<TextRotation::Rotated90CW>(*this, renderMode, font, cp, x - toneRaise, lastBaseY, black, style);
     prevCp = cp;
   }
 }
